@@ -45,7 +45,7 @@ Requires [uv](https://docs.astral.sh/uv/) and
 for the `timelapse` stage.
 
 ```bash
-git clone https://github.com/<you>/eclipse-timelapse.git
+git clone https://github.com/MatthiasDurrieu/eclipse-timelapse.git
 cd eclipse-timelapse
 uv tool install .
 ```
