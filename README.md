@@ -145,6 +145,110 @@ shape is an aesthetic choice, not a plotted sky path — if you have real
 altitude/azimuth data for your session, `stage_composite` in
 `pipeline.py` is where to swap in a physically accurate curve.
 
+## Walkthrough with your own photos
+
+A real session is rarely a clean, uniform set of shots — phone autofocus
+hunts, someone bumps the telescope, a cloud drifts through, totality
+leaves you with barely a corona. The pipeline is built to curate around
+all of that rather than choke on it, but it helps to know what to expect
+the first time you run it end to end.
+
+1. **Collect your JPEGs into `raw/`.** Any capture app that writes EXIF
+   `DateTimeOriginal` works — that timestamp is what everything else
+   (ordering, pacing, reference-frame choice) is built on. Files without
+   it still work but fall back to file mtime, so keep those in original
+   order if you can.
+
+2. **Run `eclipse-timelapse centers`.** Watch the printed summary:
+   - `Frame resolutions found: {...} -> normalizing all to ...` means your
+     session mixed resolutions (e.g. one accidental full-res shot in a
+     batch of normal ones) — harmless, it's resampled automatically.
+   - `Radius curve built from X/Y reliable frames` tells you how many
+     frames gave a clean, trustworthy size measurement to anchor
+     everything else on. If X is small relative to Y, expect more
+     Hough-rescued (lower-quality) frames downstream.
+   - Frames it can't resolve at all (typically totality, or a crescent
+     thin enough that even Hough can't lock on) open a one-click picker —
+     click the center once and it moves on. Progress saves after every
+     click, so it's safe to stop partway (Ctrl-C) and resume later; it
+     picks up where it left off.
+
+3. **Run `eclipse-timelapse process`.** This is where curation happens —
+   read the "Skipping N frame(s)..." line it prints. That's expected and
+   deliberate (see `is_excluded` below), not a bug to chase.
+
+4. **Run `timelapse` and `composite`**, look at the output, then iterate.
+   Every stage is cheap to re-run, and `centers.json` is a plain,
+   hand-editable JSON file — the fastest way to fix a single bad frame is
+   often to edit its entry directly rather than rerun detection.
+
+### Reading and overriding curation decisions
+
+`centers.json` has one entry per frame:
+
+```json
+"IMG_0421.jpg": {
+  "cx": 812.3, "cy": 640.1, "r": 210.4,
+  "source": "auto", "quality": "direct",
+  "excluded_zoom_outlier": false, "excluded_flash": false
+}
+```
+
+`stage_process` keeps a frame only if `source == "auto"`, `quality ==
+"direct"`, and neither exclusion flag is set (`is_excluded` in
+`pipeline.py`). That's deliberately strict — a handful of clean frames
+beat a complete set with a few shaky ones flickering through the video.
+If a frame you know is good got excluded (e.g. you can see in
+`work/rotated/` that the detection was actually fine), you can:
+
+- **Force it back in**: edit its `quality` to `"direct"` (or clear the
+  relevant `excluded_*` flag) and re-run `process --force`.
+- **Fix a bad detection**: delete that frame's key from `centers.json`
+  entirely and re-run `centers` — only the missing keys get re-detected
+  (or re-opened in the manual picker), everything else is left alone.
+- **Loosen curation globally**: if you'd rather keep more frames at the
+  cost of some flicker, relax `is_excluded` in `pipeline.py` (e.g. allow
+  `quality == "rescued"` frames through) — it's one function, not spread
+  across the codebase.
+
+### Troubleshooting
+
+- **Manual picker keeps opening for frames that clearly have a visible
+  crescent.** Usually means the bright blob is under `MIN_BRIGHT_FRAC` of
+  the frame (very thin crescent, hazy sky, or heavy foreground
+  obstruction) or the automatic threshold is picking up something other
+  than the sun (e.g. a bright cloud edge). Check the frame in
+  `work/rotated/`; if it's a threshold issue, `MIN_BRIGHT_FRAC` /
+  `MIN_RADIUS_FRAC` / `MAX_RADIUS_FRAC` near the top of `pipeline.py` are
+  the knobs to loosen.
+- **A frame's disc is oddly cropped or off-center in the final output.**
+  Check its `centers.json` entry — a `clipped` bounding box (blob touches
+  the frame edge) can produce an unreliable `cx/cy/r`. Delete the key and
+  re-detect, or hand-pick it via the manual picker (delete the key,
+  re-run `centers`, then decline/skip past it isn't supported, so instead
+  just click where you know the true center is).
+- **Overall color looks tinted (green/magenta cast) across the whole
+  video.** Color correction matches every frame's chrominance to one
+  automatically-chosen reference frame (largest kept radius). If that
+  particular frame happens to be atypical (haze, odd white balance),
+  the whole batch inherits it. Find `ref_name` in the `process` output
+  log and sanity-check that frame; if needed, force a better reference by
+  temporarily nudging its `r` value up/down in `centers.json` so a
+  different frame wins the "largest radius" pick.
+- **Sun size jumps abruptly partway through the session.** That's what
+  `find_zoom_outliers` is for — it looks for a *sustained* multi-frame
+  shift (real zoom/focus change) versus a single-frame dip (likely just a
+  thin crescent), and excludes the former. If it's flagging frames it
+  shouldn't (or missing ones it should), the `threshold=0.6` and window
+  size in `find_zoom_outliers` are the tuning points.
+- **One or two frames flash noticeably brighter than their neighbors in
+  playback.** That's `find_flash_frames` under-triggering or
+  over-triggering — it compares each frame's disc luminance to a local
+  time-window median; adjust `ratio` (default 1.3) if it's too
+  sensitive/insensitive for your source material.
+- **`ffmpeg not found`.** Install it and make sure it's on `PATH`
+  (`brew install ffmpeg` on macOS) — only the `timelapse` stage needs it.
+
 ## Notes on the source photos
 
 - JPEGs only — the pipeline uses the phone's ISP-processed JPEG rather
@@ -157,6 +261,19 @@ altitude/azimuth data for your session, `stage_composite` in
   (resampled to the majority resolution before anything else happens).
 - No location/ephemeris data is used anywhere — everything is derived
   from the images and their EXIF timestamps.
+
+The raw JPEGs used to produce the example composite aren't included in
+this repo (they're heavy, and not everyone wants a stranger's photo dump
+in their clone) — open an issue or reach out if you'd like a copy to try
+the pipeline against.
+
+## Contributing
+
+Issues and PRs are welcome — bug reports, new frame-curation heuristics,
+support for other telescopes/capture setups, or just photos from your own
+eclipse session that broke something. If the pipeline mishandles your
+data, the most useful bug report is the frame(s) that tripped it up plus
+the relevant slice of `centers.json`.
 
 ## License
 
