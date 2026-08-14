@@ -1,0 +1,20 @@
+# Per-shoot data and outputs (this tool operates on the cwd of wherever
+# it's run, but if you keep a shoot folder inside the repo for convenience,
+# none of this belongs in version control)
+raw/
+work/
+output/
+centers.json
+*.dng
+*.DNG
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+dist/
+build/
+
+# OS cruft
+.DS_Store
